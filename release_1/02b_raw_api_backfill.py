@@ -152,6 +152,7 @@ print(f"Discovered {len(candidates)} match(es) since {SINCE_DATE}. Pending backf
 # COMMAND ----------
 archived_count = 0
 failed_count = 0
+failures = []
 
 for idx, (match_id, started_at, map_name) in enumerate(pending, 1):
     match_url = f"https://api.henrikdev.xyz/valorant/v2/match/{match_id}"
@@ -184,7 +185,9 @@ for idx, (match_id, started_at, map_name) in enumerate(pending, 1):
 
     except Exception as e:
         failed_count += 1
-        print(f"[{idx}/{len(pending)}] FAILED {match_id} ({started_at[:10]} | {map_name}): {e}")
+        err_detail = f"{match_id} ({started_at[:10]} | {map_name}): {e}"
+        failures.append(err_detail)
+        print(f"[{idx}/{len(pending)}] FAILED {err_detail}")
 
     time.sleep(0.5)
 
@@ -205,4 +208,15 @@ print(f"Raw Volume Root:        {API_TARGET_DIR}")
 print("=" * 60)
 
 if failed_count > 0:
-    raise RuntimeError(f"Backfill finished with {failed_count} failed match(es). Inspect logs above.")
+    raise RuntimeError(f"Backfill finished with {failed_count} failed match(es): {failures}")
+
+try:
+    dbutils.notebook.exit(json.dumps({
+        "since_date": SINCE_DATE,
+        "total_found": len(candidates),
+        "skipped": len(candidates) - len(pending),
+        "newly_archived": archived_count,
+        "failed": failed_count,
+    }))
+except Exception:
+    pass
