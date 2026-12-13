@@ -3,7 +3,7 @@
 # MAGIC %md
 # MAGIC # Step 2b: HenrikDev Historical Backfill Raw Loader (Stored Matches -> v2 Match)
 # MAGIC 
-# MAGIC Fetches missing competitive matches since a target `since_date` (default `2026-11-22`) using:
+# MAGIC Fetches missing competitive matches since a target `since_date` (default `2026-11-21`) using:
 # MAGIC 1. `GET /valorant/v1/by-puuid/stored-matches/{region}/{puuid}` to discover match IDs beyond `v3`'s 10-match cap.
 # MAGIC 2. `GET /valorant/v2/match/{match_id}` to retrieve full unaltered match payloads (`{"status": 200, "data": {...}}`).
 # MAGIC 3. Archives each missing match to `/Volumes/<catalog>/raw/<volume>/api/YYYY/MM/DD/api_backfill_<match_id>.json`.
@@ -23,10 +23,10 @@ import requests
 # CONFIGURATION
 # ==============================================================================
 API_KEY = "HDEV-c897243f-3b2e-4962-b1f4-4f9f9e272b44"
-PUUID = "59bae8f3-025c-5dcc-9a1c-c903279e4145"
+PUUID = "c38ffa2e-ce9d-5d95-9399-3a89c6af6b16"
 REGION = "ap"
 MODE = "competitive"
-SINCE_DATE = "2026-11-22"  # Inclusive UTC date YYYY-MM-DD
+SINCE_DATE = "2026-11-21"  # Inclusive UTC date YYYY-MM-DD
 
 CATALOG = "valorant"
 RAW_SCHEMA = "raw"

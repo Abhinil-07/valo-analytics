@@ -3,7 +3,7 @@ import json
 import requests
 
 # --- Config ---
-puuid = "59bae8f3-025c-5dcc-9a1c-c903279e4145"
+puuid = "c38ffa2e-ce9d-5d95-9399-3a89c6af6b16"
 region = "ap"
 url = f"https://api.henrikdev.xyz/valorant/v3/by-puuid/matches/{region}/{puuid}"
 

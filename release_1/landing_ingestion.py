@@ -19,7 +19,7 @@ import requests
 # CONFIGURATION (Hardcoded for immediate execution)
 # ==============================================================================
 API_KEY = "HDEV-c897243f-3b2e-4962-b1f4-4f9f9e272b44"
-PUUID = "59bae8f3-025c-5dcc-9a1c-c903279e4145"
+PUUID = "c38ffa2e-ce9d-5d95-9399-3a89c6af6b16"
 REGION = "ap"
 
 # Unity Catalog targets
