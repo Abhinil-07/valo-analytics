@@ -5,7 +5,7 @@ description: Dedicated individual player command center, complete agent pool bre
 
 # 👤 Player Command Center & Tactical Dossiers
 
-Select any squad member from the dropdown to inspect their entire career dossier — including every agent they have ever played, weapon lethality, and match-by-match history.
+Select any squad member from the dropdown to inspect their dossier for the chosen date range — including every agent they played in that period, weapon lethality (all-time), and match-by-match history. Use the date range picker below the player dropdown to compare form across periods (default: all time).
 
 ```sql player_dropdown_list
 SELECT 
@@ -17,60 +17,99 @@ ORDER BY total_matches_played DESC
 ```
 
 ```sql all_players_data
-SELECT 
-    current_display_name AS player_name,
-    roster_role,
-    is_core_team,
-    total_matches_played,
-    matches_won,
-    match_win_pct / 100.0 AS match_win_ratio,
-    total_rounds_played,
-    rounds_won,
-    round_win_pct / 100.0 AS round_win_ratio,
-    total_kills,
-    total_deaths,
-    total_assists,
-    career_kd_ratio,
-    career_kill_differential,
-    first_blood_count,
-    first_death_count,
-    first_blood_differential,
-    trade_kill_count,
-    career_avg_acs,
-    career_avg_adr,
-    career_headshot_pct / 100.0 AS headshot_ratio,
-    most_played_agent,
-    most_played_agent_role,
-    most_played_agent_icon_url,
-    most_played_agent_matches,
-    highest_winrate_agent,
-    match_mvp_count,
-    team_top_fragger_count,
-    overall_rating
-FROM valorant.gold.gold_player_overall_summary
-ORDER BY total_matches_played DESC
+WITH filtered AS (
+    SELECT *
+    FROM valorant.gold.gold_player_match_performance
+    WHERE match_date {{date_filter.between}}
+),
+player_totals AS (
+    SELECT
+        player_puuid,
+        current_display_name AS player_name,
+        MAX(roster_role) AS roster_role,
+        CAST(MAX(CAST(is_core_team AS INT)) AS BOOLEAN) AS is_core_team,
+        COUNT(*) AS total_matches_played,
+        SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) AS matches_won,
+        ROUND(SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 3) AS match_win_ratio,
+        SUM(kills) AS total_kills,
+        SUM(deaths) AS total_deaths,
+        SUM(assists) AS total_assists,
+        ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS career_kd_ratio,
+        SUM(kills) - SUM(deaths) AS career_kill_differential,
+        ROUND(AVG(average_combat_score), 1) AS career_avg_acs,
+        ROUND(AVG(average_damage_per_round), 1) AS career_avg_adr,
+        ROUND(AVG(headshot_pct) / 100.0, 3) AS headshot_ratio,
+        SUM(CASE WHEN is_match_mvp = true THEN 1 ELSE 0 END) AS match_mvp_count,
+        SUM(CASE WHEN is_team_top_fragger = true THEN 1 ELSE 0 END) AS team_top_fragger_count
+    FROM filtered
+    GROUP BY player_puuid, current_display_name
+),
+agent_counts AS (
+    SELECT
+        player_puuid,
+        agent_name,
+        agent_role,
+        MAX(agent_icon_url) AS agent_icon_url,
+        COUNT(*) AS agent_picks,
+        ROW_NUMBER() OVER (PARTITION BY player_puuid ORDER BY COUNT(*) DESC, agent_name ASC) AS rn
+    FROM filtered
+    GROUP BY player_puuid, agent_name, agent_role
+),
+most_played AS (
+    SELECT
+        player_puuid,
+        agent_name AS most_played_agent,
+        agent_role AS most_played_agent_role,
+        agent_icon_url AS most_played_agent_icon_url,
+        agent_picks AS most_played_agent_matches
+    FROM agent_counts
+    WHERE rn = 1
+)
+SELECT
+    t.player_name,
+    t.roster_role,
+    t.is_core_team,
+    t.total_matches_played,
+    t.matches_won,
+    t.match_win_ratio,
+    t.total_kills,
+    t.total_deaths,
+    t.total_assists,
+    t.career_kd_ratio,
+    t.career_kill_differential,
+    t.career_avg_acs,
+    t.career_avg_adr,
+    t.headshot_ratio,
+    m.most_played_agent,
+    m.most_played_agent_role,
+    m.most_played_agent_icon_url,
+    m.most_played_agent_matches,
+    t.match_mvp_count,
+    t.team_top_fragger_count
+FROM player_totals t
+LEFT JOIN most_played m ON t.player_puuid = m.player_puuid
+ORDER BY t.total_matches_played DESC
 ```
 
 ```sql player_agent_pool
-SELECT 
-    o.current_display_name AS player_name,
-    a.agent_name,
-    a.agent_role,
-    a.agent_icon_url,
-    a.matches_played,
-    a.matches_won,
-    a.matches_lost,
-    a.agent_win_pct / 100.0 AS win_rate_ratio,
-    ROUND(a.agent_win_pct, 1) AS win_pct_num,
-    a.kd_ratio,
-    ROUND(a.avg_acs, 1) AS avg_acs,
-    ROUND(a.avg_adr, 1) AS avg_adr,
-    a.headshot_pct / 100.0 AS hs_ratio,
-    a.mastery_tier
-FROM valorant.gold.gold_agent_performance a
-JOIN valorant.gold.gold_player_overall_summary o ON a.player_puuid = o.player_puuid
-WHERE o.total_matches_played >= 10
-ORDER BY a.matches_played DESC
+SELECT
+    current_display_name AS player_name,
+    agent_name,
+    agent_role,
+    MAX(agent_icon_url) AS agent_icon_url,
+    COUNT(*) AS matches_played,
+    SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) AS matches_won,
+    SUM(CASE WHEN is_match_win = false THEN 1 ELSE 0 END) AS matches_lost,
+    ROUND(SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 3) AS win_rate_ratio,
+    ROUND(SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS win_pct_num,
+    ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS kd_ratio,
+    ROUND(AVG(average_combat_score), 1) AS avg_acs,
+    ROUND(AVG(average_damage_per_round), 1) AS avg_adr,
+    ROUND(AVG(headshot_pct) / 100.0, 3) AS hs_ratio
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
+GROUP BY current_display_name, agent_name, agent_role
+ORDER BY matches_played DESC
 ```
 
 ```sql player_weapons
@@ -105,6 +144,7 @@ SELECT
     headshot_pct / 100.0 AS match_hs_ratio,
     is_match_mvp
 FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
 ORDER BY match_date DESC
 LIMIT 500
 ```
@@ -122,9 +162,15 @@ LIMIT 500
     title="Choose Squad Member" 
 /%}
 
+{% range_calendar
+    id="date_filter"
+    title="Match Date Range"
+    default_range="all time"
+/%}
+
 ---
 
-## 🪪 Career Combat Scorecard
+## 🪪 Combat Scorecard (Selected Date Range)
 
 {% row %}
   {% big_value
@@ -138,7 +184,7 @@ LIMIT 500
   {% big_value
     data="all_players_data"
     value="avg(match_win_ratio)"
-    title="Career Win Rate"
+    title="Win Rate"
     fmt="pct1"
     filters=["player_filter"]
   /%}
@@ -146,7 +192,7 @@ LIMIT 500
   {% big_value
     data="all_players_data"
     value="avg(career_kd_ratio)"
-    title="Career K/D Ratio"
+    title="K/D Ratio"
     fmt="num2"
     filters=["player_filter"]
   /%}
@@ -180,20 +226,16 @@ LIMIT 500
   {% table data="all_players_data" filters=["player_filter"] %}
     {% dimension value="player_name" title="Player" /%}
     {% dimension value="most_played_agent_role" title="Primary Role" /%}
-    {% dimension value="overall_rating" title="Rating Tier" /%}
     {% measure value="sum(match_mvp_count)" title="🏆 Match MVPs" fmt="num0" /%}
     {% measure value="sum(team_top_fragger_count)" title="🥇 Team MVPs" fmt="num0" /%}
-    {% measure value="sum(first_blood_count)" title="First Bloods" fmt="num0" /%}
-    {% measure value="sum(first_death_count)" title="First Deaths" fmt="num0" /%}
-    {% measure value="sum(first_blood_differential)" title="Net Opening Duels (+/-)" fmt="num0" /%}
   {% /table %}
 {% /row %}
 
 ---
 
-## 🎭 Complete Agent Pool (All Agents Played by Selected Player)
+## 🎭 Complete Agent Pool (Selected Player, Selected Period)
 
-Every agent this player has picked in competitive play — showing full individual stats, K/D, win rates, and ACS:
+Every agent this player picked in the selected date range — showing full individual stats, K/D, win rates, and ACS:
 
 
 {% row %}
@@ -220,7 +262,6 @@ Every agent this player has picked in competitive play — showing full individu
 {% table data="player_agent_pool" filters=["player_filter"] repeat_values=true %}
   {% dimension value="agent_name" title="Agent" /%}
   {% dimension value="agent_role" title="Role" /%}
-  {% dimension value="mastery_tier" title="Mastery Tier" /%}
   {% measure value="sum(matches_played)" title="Played" fmt="num0" /%}
   {% measure value="sum(matches_won)" title="Wins" fmt="num0" /%}
   {% measure value="sum(matches_lost)" title="Losses" fmt="num0" /%}
@@ -233,9 +274,9 @@ Every agent this player has picked in competitive play — showing full individu
 
 ---
 
-## 🔫 Weapon Lethality for Selected Player
+## 🔫 Weapon Lethality for Selected Player (All-Time)
 
-Weapons that this squad member secures the most kills and victories with:
+Weapons that this squad member secures the most kills and victories with. *All-time career view — not affected by the date range above.*
 
 {% table data="player_weapons" filters=["player_filter"] repeat_values=true %}
   {% dimension value="weapon_name" title="Weapon" /%}
@@ -269,14 +310,13 @@ Recent competitive matches played by this squad member:
 
 ---
 
-## 👑 Full Squad Roster Leaderboard & Overall Ratings
+## 👑 Full Squad Roster Leaderboard (Selected Date Range)
 
-Compare all active squad members side-by-side:
+Compare all active squad members side-by-side over the selected period:
 
 {% table data="all_players_data" repeat_values=true %}
   {% dimension value="player_name" title="Player" /%}
   {% dimension value="most_played_agent_role" title="Primary Role" /%}
-  {% dimension value="overall_rating" title="Rating" /%}
   {% dimension value="most_played_agent" title="Top Agent" /%}
   {% measure value="sum(total_matches_played)" title="Matches" fmt="num0" /%}
   {% measure value="avg(match_win_ratio)" title="Win %" fmt="pct1" /%}

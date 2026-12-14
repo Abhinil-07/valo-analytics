@@ -5,7 +5,7 @@ description: Squad role distribution, interactive agent artwork dossiers, agent 
 
 # 🎭 Agent Meta & Tactical Role Intelligence
 
-Explore the squad's agent selection hierarchy, tactical role balance across 211 competitive matches, and individual player mastery tiers.
+Explore the squad's agent selection hierarchy and tactical role balance for the selected date range (default: all time), plus individual player mastery tiers.
 
 ```sql agent_dropdown_list
 SELECT 
@@ -17,150 +17,166 @@ ORDER BY SUM(matches_played) DESC
 ```
 
 ```sql single_agent_dossier
-SELECT 
+WITH filtered AS (
+    SELECT *
+    FROM valorant.gold.gold_player_match_performance
+    WHERE match_date {{date_filter.between}}
+),
+agent_agg AS (
+    SELECT
+        agent_name,
+        agent_role,
+        MAX(agent_icon_url) AS agent_icon_url,
+        COUNT(*) AS total_picks,
+        SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) AS total_wins,
+        SUM(CASE WHEN is_match_win = false THEN 1 ELSE 0 END) AS total_losses,
+        ROUND(SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 3) AS win_rate_ratio,
+        ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS combined_kd,
+        ROUND(AVG(average_combat_score), 1) AS avg_acs,
+        ROUND(AVG(average_damage_per_round), 1) AS avg_adr,
+        ROUND(AVG(headshot_pct) / 100.0, 3) AS hs_ratio
+    FROM filtered
+    GROUP BY agent_name, agent_role
+),
+specialist_counts AS (
+    SELECT
+        agent_name,
+        current_display_name,
+        ROW_NUMBER() OVER (PARTITION BY agent_name ORDER BY COUNT(*) DESC, current_display_name ASC) AS rn
+    FROM filtered
+    GROUP BY agent_name, current_display_name
+)
+SELECT
     a.agent_name,
     a.agent_role,
-    MAX(a.agent_icon_url) AS agent_icon_url,
-    SUM(a.matches_played) AS total_picks,
-    SUM(a.matches_won) AS total_wins,
-    SUM(a.matches_lost) AS total_losses,
-    ROUND(SUM(a.matches_won) * 1.0 / SUM(a.matches_played), 3) AS win_rate_ratio,
-    ROUND(SUM(a.total_kills) * 1.0 / NULLIF(SUM(a.total_deaths), 0), 2) AS combined_kd,
-    ROUND(AVG(a.avg_acs), 1) AS avg_acs,
-    ROUND(AVG(a.avg_adr), 1) AS avg_adr,
-    ROUND(AVG(a.headshot_pct) / 100.0, 3) AS hs_ratio,
-    MAX(spec.top_specialist) AS top_specialist
-FROM valorant.gold.gold_agent_performance a
-LEFT JOIN (
-    SELECT 
-        agent_name,
-        current_display_name AS top_specialist
-    FROM (
-        SELECT 
-            ap.agent_name,
-            op.current_display_name,
-            ROW_NUMBER() OVER (PARTITION BY ap.agent_name ORDER BY ap.matches_played DESC) AS rn
-        FROM valorant.gold.gold_agent_performance ap
-        JOIN valorant.gold.gold_player_overall_summary op ON ap.player_puuid = op.player_puuid
-    )
-    WHERE rn = 1
-) spec ON a.agent_name = spec.agent_name
-GROUP BY a.agent_name, a.agent_role
+    a.agent_icon_url,
+    a.total_picks,
+    a.total_wins,
+    a.total_losses,
+    a.win_rate_ratio,
+    a.combined_kd,
+    a.avg_acs,
+    a.avg_adr,
+    a.hs_ratio,
+    s.current_display_name AS top_specialist
+FROM agent_agg a
+LEFT JOIN specialist_counts s ON s.agent_name = a.agent_name AND s.rn = 1
 ```
 
 ```sql agent_players_breakdown
-SELECT 
-    a.agent_name,
-    o.current_display_name AS player_name,
-    a.matches_played,
-    a.matches_won,
-    a.matches_lost,
-    a.agent_win_pct / 100.0 AS win_rate_ratio,
-    a.kd_ratio,
-    ROUND(a.avg_acs, 1) AS avg_acs,
-    ROUND(a.avg_adr, 1) AS avg_adr,
-    ROUND(a.headshot_pct / 100.0, 3) AS hs_ratio,
-    a.mastery_tier
-FROM valorant.gold.gold_agent_performance a
-JOIN valorant.gold.gold_player_overall_summary o ON a.player_puuid = o.player_puuid
-WHERE a.matches_played > 0
-ORDER BY a.matches_played DESC
+SELECT
+    agent_name,
+    current_display_name AS player_name,
+    COUNT(*) AS matches_played,
+    SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) AS matches_won,
+    SUM(CASE WHEN is_match_win = false THEN 1 ELSE 0 END) AS matches_lost,
+    ROUND(SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 3) AS win_rate_ratio,
+    ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS kd_ratio,
+    ROUND(AVG(average_combat_score), 1) AS avg_acs,
+    ROUND(AVG(average_damage_per_round), 1) AS avg_adr,
+    ROUND(AVG(headshot_pct) / 100.0, 3) AS hs_ratio
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
+GROUP BY agent_name, current_display_name
+ORDER BY matches_played DESC
 ```
 
 ```sql player_role_winrate_matrix
-SELECT 
-    o.current_display_name AS player_name,
-    ROUND(SUM(CASE WHEN a.agent_role = 'Sentinel' THEN a.matches_won ELSE 0 END) * 1.0 / 
-          NULLIF(SUM(CASE WHEN a.agent_role = 'Sentinel' THEN a.matches_played ELSE 0 END), 0), 3) AS sentinel_win_ratio,
-    ROUND(SUM(CASE WHEN a.agent_role = 'Duelist' THEN a.matches_won ELSE 0 END) * 1.0 / 
-          NULLIF(SUM(CASE WHEN a.agent_role = 'Duelist' THEN a.matches_played ELSE 0 END), 0), 3) AS duelist_win_ratio,
-    ROUND(SUM(CASE WHEN a.agent_role = 'Controller' THEN a.matches_won ELSE 0 END) * 1.0 / 
-          NULLIF(SUM(CASE WHEN a.agent_role = 'Controller' THEN a.matches_played ELSE 0 END), 0), 3) AS controller_win_ratio,
-    ROUND(SUM(CASE WHEN a.agent_role = 'Initiator' THEN a.matches_won ELSE 0 END) * 1.0 / 
-          NULLIF(SUM(CASE WHEN a.agent_role = 'Initiator' THEN a.matches_played ELSE 0 END), 0), 3) AS initiator_win_ratio,
-    ROUND(SUM(a.matches_won) * 1.0 / NULLIF(SUM(a.matches_played), 0), 3) AS overall_win_ratio
-FROM valorant.gold.gold_agent_performance a
-JOIN valorant.gold.gold_player_overall_summary o ON a.player_puuid = o.player_puuid
-WHERE o.total_matches_played >= 10
-GROUP BY o.current_display_name
-ORDER BY SUM(a.matches_played) DESC
+SELECT
+    current_display_name AS player_name,
+    ROUND(SUM(CASE WHEN agent_role = 'Sentinel' AND is_match_win = true THEN 1 ELSE 0 END) * 1.0 /
+          NULLIF(SUM(CASE WHEN agent_role = 'Sentinel' THEN 1 ELSE 0 END), 0), 3) AS sentinel_win_ratio,
+    ROUND(SUM(CASE WHEN agent_role = 'Duelist' AND is_match_win = true THEN 1 ELSE 0 END) * 1.0 /
+          NULLIF(SUM(CASE WHEN agent_role = 'Duelist' THEN 1 ELSE 0 END), 0), 3) AS duelist_win_ratio,
+    ROUND(SUM(CASE WHEN agent_role = 'Controller' AND is_match_win = true THEN 1 ELSE 0 END) * 1.0 /
+          NULLIF(SUM(CASE WHEN agent_role = 'Controller' THEN 1 ELSE 0 END), 0), 3) AS controller_win_ratio,
+    ROUND(SUM(CASE WHEN agent_role = 'Initiator' AND is_match_win = true THEN 1 ELSE 0 END) * 1.0 /
+          NULLIF(SUM(CASE WHEN agent_role = 'Initiator' THEN 1 ELSE 0 END), 0), 3) AS initiator_win_ratio,
+    ROUND(SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 3) AS overall_win_ratio
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
+GROUP BY current_display_name
+ORDER BY COUNT(*) DESC
 ```
 
 ```sql meta_kpis
-SELECT 
+SELECT
     COUNT(DISTINCT agent_name) AS unique_agents_played,
-    SUM(matches_played) AS total_agent_deployments,
-    ROUND(SUM(matches_won) * 100.0 / SUM(matches_played), 1) AS overall_agent_win_pct,
-    ROUND(SUM(total_kills) * 1.0 / NULLIF(SUM(total_deaths), 0), 2) AS overall_team_kd
-FROM valorant.gold.gold_agent_performance
+    COUNT(*) AS total_agent_deployments,
+    ROUND(SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS overall_agent_win_pct,
+    ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS overall_team_kd
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
 ```
 
 ```sql role_summary
-SELECT 
+SELECT
     agent_role,
     COUNT(DISTINCT agent_name) AS unique_agents,
-    SUM(matches_played) AS total_picks,
-    SUM(matches_won) AS total_wins,
-    SUM(matches_lost) AS total_losses,
-    SUM(matches_won) * 1.0 / SUM(matches_played) AS win_rate_ratio,
-    ROUND(SUM(total_kills) * 1.0 / NULLIF(SUM(total_deaths), 0), 2) AS role_kd,
-    ROUND(AVG(avg_acs), 1) AS avg_acs,
-    ROUND(AVG(avg_adr), 1) AS avg_adr,
+    COUNT(*) AS total_picks,
+    SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) AS total_wins,
+    SUM(CASE WHEN is_match_win = false THEN 1 ELSE 0 END) AS total_losses,
+    SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS win_rate_ratio,
+    ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS role_kd,
+    ROUND(AVG(average_combat_score), 1) AS avg_acs,
+    ROUND(AVG(average_damage_per_round), 1) AS avg_adr,
     ROUND(AVG(headshot_pct) / 100.0, 3) AS hs_ratio
-FROM valorant.gold.gold_agent_performance
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
 GROUP BY agent_role
 ORDER BY total_picks DESC
 ```
 
 ```sql player_role_breakdown
-SELECT 
-    o.current_display_name AS player_name,
-    SUM(CASE WHEN a.agent_role = 'Sentinel' THEN a.matches_played ELSE 0 END) AS sentinel_picks,
-    SUM(CASE WHEN a.agent_role = 'Duelist' THEN a.matches_played ELSE 0 END) AS duelist_picks,
-    SUM(CASE WHEN a.agent_role = 'Controller' THEN a.matches_played ELSE 0 END) AS controller_picks,
-    SUM(CASE WHEN a.agent_role = 'Initiator' THEN a.matches_played ELSE 0 END) AS initiator_picks,
-    SUM(a.matches_played) AS total_picks
-FROM valorant.gold.gold_agent_performance a
-JOIN valorant.gold.gold_player_overall_summary o ON a.player_puuid = o.player_puuid
-WHERE o.total_matches_played >= 10
-GROUP BY o.current_display_name
+SELECT
+    current_display_name AS player_name,
+    SUM(CASE WHEN agent_role = 'Sentinel' THEN 1 ELSE 0 END) AS sentinel_picks,
+    SUM(CASE WHEN agent_role = 'Duelist' THEN 1 ELSE 0 END) AS duelist_picks,
+    SUM(CASE WHEN agent_role = 'Controller' THEN 1 ELSE 0 END) AS controller_picks,
+    SUM(CASE WHEN agent_role = 'Initiator' THEN 1 ELSE 0 END) AS initiator_picks,
+    COUNT(*) AS total_picks
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
+GROUP BY current_display_name
 ORDER BY total_picks DESC
 ```
 
 ```sql agent_tier_list
-SELECT 
+SELECT
     agent_name,
     agent_role,
-    SUM(matches_played) AS total_picks,
-    SUM(matches_won) AS total_wins,
-    SUM(matches_lost) AS total_losses,
-    SUM(matches_won) * 1.0 / SUM(matches_played) AS win_rate_ratio,
-    ROUND(SUM(total_kills) * 1.0 / NULLIF(SUM(total_deaths), 0), 2) AS combined_kd,
-    ROUND(AVG(avg_acs), 1) AS team_avg_acs,
-    ROUND(AVG(avg_adr), 1) AS team_avg_adr,
+    COUNT(*) AS total_picks,
+    SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) AS total_wins,
+    SUM(CASE WHEN is_match_win = false THEN 1 ELSE 0 END) AS total_losses,
+    SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS win_rate_ratio,
+    ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS combined_kd,
+    ROUND(AVG(average_combat_score), 1) AS team_avg_acs,
+    ROUND(AVG(average_damage_per_round), 1) AS team_avg_adr,
     ROUND(AVG(headshot_pct) / 100.0, 3) AS team_hs_ratio,
-    CASE 
-        WHEN SUM(matches_played) >= 20 AND (SUM(matches_won) * 1.0 / SUM(matches_played)) >= 0.58 THEN 'S-Tier'
-        WHEN SUM(matches_played) >= 15 AND (SUM(matches_won) * 1.0 / SUM(matches_played)) >= 0.52 THEN 'A-Tier'
-        WHEN SUM(matches_played) >= 10 THEN 'B-Tier'
+    CASE
+        WHEN COUNT(*) >= 20 AND (SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*)) >= 0.58 THEN 'S-Tier'
+        WHEN COUNT(*) >= 15 AND (SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*)) >= 0.52 THEN 'A-Tier'
+        WHEN COUNT(*) >= 10 THEN 'B-Tier'
         ELSE 'Situational'
     END AS squad_tier
-FROM valorant.gold.gold_agent_performance
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
 GROUP BY agent_name, agent_role
 ORDER BY total_picks DESC
 ```
 
 ```sql top_winrate_agents
-SELECT 
+SELECT
     agent_name,
     agent_role,
-    SUM(matches_played) AS total_picks,
-    SUM(matches_won) * 1.0 / SUM(matches_played) AS win_rate_ratio,
-    ROUND(SUM(total_kills) * 1.0 / NULLIF(SUM(total_deaths), 0), 2) AS combined_kd,
-    ROUND(AVG(avg_acs), 1) AS team_avg_acs
-FROM valorant.gold.gold_agent_performance
+    COUNT(*) AS total_picks,
+    SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS win_rate_ratio,
+    ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS combined_kd,
+    ROUND(AVG(average_combat_score), 1) AS team_avg_acs
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
 GROUP BY agent_name, agent_role
-HAVING SUM(matches_played) >= 10
+HAVING COUNT(*) >= 10
 ORDER BY win_rate_ratio DESC
 ```
 
@@ -194,6 +210,12 @@ Select any agent from the squad's pool to inspect high-resolution Riot artwork, 
     label_column="agent_label"
     select_first=true 
     title="Choose Agent" 
+/%}
+
+{% range_calendar
+    id="date_filter"
+    title="Match Date Range"
+    default_range="all time"
 /%}
 
 {% row %}
@@ -266,7 +288,6 @@ All squad members who have deployed this agent in competitive matches with indiv
 
 {% table data="agent_players_breakdown" filters=["agent_filter"] repeat_values=true %}
   {% dimension value="player_name" title="Teammate" /%}
-  {% dimension value="mastery_tier" title="Mastery Tier" /%}
   {% measure value="sum(matches_played)" title="Matches" fmt="num0" /%}
   {% measure value="sum(matches_won)" title="Wins" fmt="num0" /%}
   {% measure value="sum(matches_lost)" title="Losses" fmt="num0" /%}
@@ -279,7 +300,7 @@ All squad members who have deployed this agent in competitive matches with indiv
 
 ---
 
-## 🏆 Meta Scorecard (All Matches)
+## 🏆 Meta Scorecard (Selected Date Range)
 
 {% row %}
   {% big_value
@@ -384,7 +405,7 @@ Agents that deliver the highest victory conversion when drafted into our squad's
   data="top_winrate_agents"
   x="agent_name"
   y="win_rate_ratio"
-  title="Highest Win Rate Agents in Squad History (Min. 10 Picks)"
+  title="Highest Win Rate Agents in Selected Period (Min. 10 Picks)"
   y_fmt="pct1"
   order="win_rate_ratio desc"
 /%}
@@ -393,7 +414,7 @@ Agents that deliver the highest victory conversion when drafted into our squad's
 
 ## 📋 Complete Squad Agent Tier Rankings
 
-The full team hierarchy ranking all 27 agents by total matches and competitive impact:
+The full team hierarchy ranking agents by picks and competitive impact in the selected period:
 
 {% table data="agent_tier_list" repeat_values=true %}
   {% dimension value="agent_name" title="Agent" /%}
@@ -410,9 +431,9 @@ The full team hierarchy ranking all 27 agents by total matches and competitive i
 
 ---
 
-## 👑 Squad Signature Specialists & Comfort Picks
+## 👑 Squad Signature Specialists & Comfort Picks (All-Time)
 
-Individual teammates who have demonstrated signature mastery on specific agents ($\ge 10$ matches):
+Individual teammates who have demonstrated signature mastery on specific agents ($\ge 10$ matches). *Career view — not affected by the date range above.*
 
 {% table data="squad_specialists" repeat_values=true %}
   {% dimension value="player_name" title="Player" /%}

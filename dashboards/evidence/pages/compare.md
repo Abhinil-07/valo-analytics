@@ -5,7 +5,7 @@ description: Direct dual-player tactical duel, end-to-end combat scorecard, map-
 
 # ⚔️ Player Head-to-Head Duel & Tactical Synergy
 
-Directly compare two squad members across all combat metrics, map proficiencies, agent mastery, and tactical role performance to optimize roster rotations.
+Directly compare two squad members across all combat metrics, map proficiencies, agent mastery, and tactical role performance for the selected date range (default: all time) to optimize roster rotations.
 
 ```sql player_list_a
 SELECT 
@@ -26,41 +26,28 @@ ORDER BY total_matches_played DESC
 ```
 
 ```sql player_overall_dossier
-SELECT 
+SELECT
     current_display_name AS player_name,
-    roster_role,
-    is_core_team,
-    overall_rating,
-    total_matches_played,
-    matches_won,
-    match_win_pct / 100.0 AS match_win_ratio,
-    total_rounds_played,
-    rounds_won,
-    round_win_pct / 100.0 AS round_win_ratio,
-    total_kills,
-    total_deaths,
-    total_assists,
-    career_kd_ratio,
-    career_kill_differential,
-    first_blood_count,
-    first_death_count,
-    first_blood_differential,
-    trade_kill_count,
-    career_avg_acs,
-    career_avg_adr,
-    career_headshot_pct / 100.0 AS headshot_ratio,
-    career_bodyshot_pct / 100.0 AS bodyshot_ratio,
-    career_legshot_pct / 100.0 AS legshot_ratio,
-    most_played_agent,
-    most_played_agent_role,
-    most_played_agent_icon_url,
-    most_played_agent_matches,
-    highest_winrate_agent,
-    total_ultimate_casts,
-    total_ability_casts,
-    match_mvp_count,
-    team_top_fragger_count
-FROM valorant.gold.gold_player_overall_summary
+    MAX(roster_role) AS roster_role,
+    CAST(MAX(CAST(is_core_team AS INT)) AS BOOLEAN) AS is_core_team,
+    COUNT(*) AS total_matches_played,
+    SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) AS matches_won,
+    ROUND(SUM(CASE WHEN is_match_win = true THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 3) AS match_win_ratio,
+    SUM(kills) AS total_kills,
+    SUM(deaths) AS total_deaths,
+    SUM(assists) AS total_assists,
+    ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS career_kd_ratio,
+    SUM(kills) - SUM(deaths) AS career_kill_differential,
+    ROUND(AVG(average_combat_score), 1) AS career_avg_acs,
+    ROUND(AVG(average_damage_per_round), 1) AS career_avg_adr,
+    ROUND(AVG(headshot_pct) / 100.0, 3) AS headshot_ratio,
+    ROUND(AVG(bodyshot_pct) / 100.0, 3) AS bodyshot_ratio,
+    ROUND(AVG(legshot_pct) / 100.0, 3) AS legshot_ratio,
+    SUM(CASE WHEN is_match_mvp = true THEN 1 ELSE 0 END) AS match_mvp_count,
+    SUM(CASE WHEN is_team_top_fragger = true THEN 1 ELSE 0 END) AS team_top_fragger_count
+FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
+GROUP BY player_puuid, current_display_name
 ```
 
 ```sql player_maps_dossier
@@ -76,6 +63,7 @@ SELECT
     ROUND(AVG(average_damage_per_round), 1) AS map_avg_adr,
     ROUND(AVG(headshot_pct) / 100.0, 3) AS map_hs_ratio
 FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
 GROUP BY current_display_name, map_name
 ORDER BY map_matches DESC
 ```
@@ -93,6 +81,7 @@ SELECT
     ROUND(AVG(average_damage_per_round), 1) AS agent_avg_adr,
     ROUND(AVG(headshot_pct) / 100.0, 3) AS agent_hs_ratio
 FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
 GROUP BY current_display_name, agent_name, agent_role
 ORDER BY agent_matches DESC
 ```
@@ -108,6 +97,7 @@ SELECT
     ROUND(AVG(average_combat_score), 1) AS role_avg_acs,
     ROUND(AVG(average_damage_per_round), 1) AS role_avg_adr
 FROM valorant.gold.gold_player_match_performance
+WHERE match_date {{date_filter.between}}
 GROUP BY current_display_name, agent_role
 ORDER BY role_matches DESC
 ```
@@ -122,6 +112,7 @@ WITH player_map_summary AS (
         ROUND(SUM(kills) * 1.0 / NULLIF(SUM(deaths), 0), 2) AS kd_ratio,
         ROUND(AVG(average_combat_score), 1) AS avg_acs
     FROM valorant.gold.gold_player_match_performance
+    WHERE match_date {{date_filter.between}}
     GROUP BY map_name, current_display_name
     HAVING matches_played >= 3
 ),
@@ -169,38 +160,40 @@ ORDER BY w.map_name ASC
   /%}
 {% /row %}
 
+{% range_calendar
+    id="date_filter"
+    title="Match Date Range"
+    default_range="all time"
+/%}
+
 ---
 
-## 🥊 Head-to-Head Career Combat Scorecard
+## 🥊 Head-to-Head Combat Scorecard (Selected Date Range)
 
-Side-by-side comparison across overall career impact, accuracy, and tactical clutch ratings:
+Side-by-side comparison across impact, accuracy, and tactical clutch ratings for the chosen period:
 
 {% row %}
   {% table data="player_overall_dossier" filters=["player_a"] %}
     {% dimension value="player_name" title="🔵 Player 1" /%}
     {% dimension value="roster_role" title="Roster Role" /%}
-    {% dimension value="overall_rating" title="Rating" /%}
     {% measure value="sum(total_matches_played)" title="Matches" fmt="num0" /%}
     {% measure value="avg(match_win_ratio)" title="Win %" fmt="pct1" /%}
     {% measure value="avg(career_kd_ratio)" title="K/D" fmt="num2" /%}
     {% measure value="avg(career_avg_acs)" title="Avg ACS" fmt="num1" /%}
     {% measure value="avg(career_avg_adr)" title="Avg ADR" fmt="num1" /%}
     {% measure value="avg(headshot_ratio)" title="HS %" fmt="pct1" /%}
-    {% measure value="sum(first_blood_differential)" title="+/- FB" fmt="num0" /%}
     {% measure value="sum(match_mvp_count)" title="MVPs" fmt="num0" /%}
   {% /table %}
 
   {% table data="player_overall_dossier" filters=["player_b"] %}
     {% dimension value="player_name" title="🔴 Player 2" /%}
     {% dimension value="roster_role" title="Roster Role" /%}
-    {% dimension value="overall_rating" title="Rating" /%}
     {% measure value="sum(total_matches_played)" title="Matches" fmt="num0" /%}
     {% measure value="avg(match_win_ratio)" title="Win %" fmt="pct1" /%}
     {% measure value="avg(career_kd_ratio)" title="K/D" fmt="num2" /%}
     {% measure value="avg(career_avg_acs)" title="Avg ACS" fmt="num1" /%}
     {% measure value="avg(career_avg_adr)" title="Avg ADR" fmt="num1" /%}
     {% measure value="avg(headshot_ratio)" title="HS %" fmt="pct1" /%}
-    {% measure value="sum(first_blood_differential)" title="+/- FB" fmt="num0" /%}
     {% measure value="sum(match_mvp_count)" title="MVPs" fmt="num0" /%}
   {% /table %}
 {% /row %}
@@ -209,7 +202,7 @@ Side-by-side comparison across overall career impact, accuracy, and tactical clu
   {% big_value
     data="player_overall_dossier"
     value="career_kd_ratio"
-    title="🔵 Player 1 Career K/D"
+    title="🔵 Player 1 K/D"
     fmt="num2"
     filters=["player_a"]
   /%}
@@ -225,7 +218,7 @@ Side-by-side comparison across overall career impact, accuracy, and tactical clu
   {% big_value
     data="player_overall_dossier"
     value="career_kd_ratio"
-    title="🔴 Player 2 Career K/D"
+    title="🔴 Player 2 K/D"
     fmt="num2"
     filters=["player_b"]
   /%}
