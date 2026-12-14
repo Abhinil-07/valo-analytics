@@ -3,7 +3,7 @@
 # MAGIC %md
 # MAGIC # Step 2b: HenrikDev Historical Backfill Raw Loader (Stored Matches -> v2 Match)
 # MAGIC 
-# MAGIC Fetches missing competitive matches since a target `since_date` (default `2026-11-21`) using:
+# MAGIC Fetches missing competitive matches since a target `since_date` (default `2026-10-01`, for systemctl's PUUID) using:
 # MAGIC 1. `GET /valorant/v1/by-puuid/stored-matches/{region}/{puuid}` to discover match IDs beyond `v3`'s 10-match cap.
 # MAGIC 2. `GET /valorant/v2/match/{match_id}` to retrieve full unaltered match payloads (`{"status": 200, "data": {...}}`).
 # MAGIC 3. Archives each missing match to `/Volumes/<catalog>/raw/<volume>/api/YYYY/MM/DD/api_backfill_<match_id>.json`.
@@ -23,10 +23,10 @@ import requests
 # CONFIGURATION
 # ==============================================================================
 API_KEY = "HDEV-c897243f-3b2e-4962-b1f4-4f9f9e272b44"
-PUUID = "c38ffa2e-ce9d-5d95-9399-3a89c6af6b16"
+PUUID = "59bae8f3-025c-5dcc-9a1c-c903279e4145"  # systemctl start#4575 - daily API calls were made on this ID
 REGION = "ap"
 MODE = "competitive"
-SINCE_DATE = "2026-11-21"  # Inclusive UTC date YYYY-MM-DD
+SINCE_DATE = "2026-10-01"  # Inclusive UTC date YYYY-MM-DD (Oct/Nov gap)
 
 CATALOG = "valorant"
 RAW_SCHEMA = "raw"
@@ -39,8 +39,10 @@ try:
     ipython = IPython.get_ipython()
     if ipython and "dbutils" in ipython.user_ns:
         dbutils = ipython.user_ns["dbutils"]
+        dbutils.widgets.text("puuid", PUUID, "Player PUUID")
         dbutils.widgets.text("since_date", SINCE_DATE, "Since Date (YYYY-MM-DD)")
         dbutils.widgets.text("mode", MODE, "Game Mode")
+        PUUID = (dbutils.widgets.get("puuid") or PUUID).strip()
         SINCE_DATE = (dbutils.widgets.get("since_date") or SINCE_DATE).strip()
         MODE = (dbutils.widgets.get("mode") or MODE).strip()
 except Exception:
@@ -50,6 +52,7 @@ RAW_VOLUME_PATH = f"/Volumes/{CATALOG}/{RAW_SCHEMA}/{VOLUME}"
 API_TARGET_DIR = f"{RAW_VOLUME_PATH}/api"
 CONTROL_TABLE = f"{CATALOG}.{LANDING_SCHEMA}.ingestion_control"
 
+print(f"Player PUUID:        {PUUID}")
 print(f"Since Date (UTC):    {SINCE_DATE}")
 print(f"Game Mode:           {MODE}")
 print(f"Target Raw API Root: {API_TARGET_DIR}")
